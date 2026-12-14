@@ -617,9 +617,17 @@ def test_validation_time_union_json_schema_error() -> None:
     class Model(pydantic.BaseModel):
         a: dynapydantic.Polymorphic[A]
 
-    with pytest.raises(
-        pydantic.PydanticInvalidForJsonSchema,
-        match="no types have been registered yet",
+    with (
+        mock.patch.object(
+            dynapydantic.TrackingGroup,
+            "type_adapter",
+            new_callable=mock.PropertyMock,
+            side_effect=dynapydantic.Error("boom"),
+        ),
+        pytest.raises(
+            pydantic.PydanticInvalidForJsonSchema,
+            match="boom",
+        ),
     ):
         Model.model_json_schema()
 
