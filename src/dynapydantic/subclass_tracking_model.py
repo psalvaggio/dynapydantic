@@ -334,7 +334,8 @@ class ValidationTimeAdapter:
         Returns
         -------
         JsonSchemaValue
-            JSON schema for the field
+            JSON schema for the field. If no subclasses are registered, this is
+            the unsatisfiable schema `{"not": {}}`.
 
         Raises
         ------

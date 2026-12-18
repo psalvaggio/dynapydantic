@@ -617,6 +617,9 @@ def test_validation_time_union_json_schema_error() -> None:
     class Model(pydantic.BaseModel):
         a: dynapydantic.Polymorphic[A]
 
+    # We're relying on a mock here because no registered classes is the only way
+    # to get a dynapydantic error out of the `type_adapter` call right now. The
+    # catch-all branch is defensive for future-proofing right now.
     with (
         mock.patch.object(
             dynapydantic.TrackingGroup,

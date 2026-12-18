@@ -33,6 +33,36 @@ def test_validation_time_union_no_members() -> None:
         Model(field={"some": "dummy value"})
 
 
+def test_validation_time_optional_field_no_members_runtime_validation() -> None:
+    """Optional empty polymorphic fields still accept None and reject non-null."""
+
+    class EmptyBase(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="type",
+        union_realization="validation",
+    ):
+        pass
+
+    class Model(pydantic.BaseModel):
+        field: dynapydantic.Polymorphic[EmptyBase] | None = None
+
+    assert Model().field is None
+    assert Model(field=None).field is None
+    assert Model.model_validate_json('{"field": null}').field is None
+
+    with pytest.raises(
+        pydantic.ValidationError,
+        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
+    ):
+        Model(field={"type": "anything"})
+
+    with pytest.raises(
+        pydantic.ValidationError,
+        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
+    ):
+        Model.model_validate_json('{"field": {"type": "anything"}}')
+
+
 def test_validation_kwargs_without_model_config() -> None:
     """Context is forwarded when validation info has no model config."""
     info = mock.Mock(context={"offset": 3}, config=None)
@@ -294,13 +324,19 @@ def test_validation_time_adapter_runtime_strict_json_validation() -> None:
         Model.model_validate_json('{"data": {"value": "1"}}', strict=True)
 
 
-@pytest.mark.parametrize("mode", ["validation", "serialization"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param("validation", id="validation"),
+        pytest.param("serialization", id="serialization"),
+    ],
+)
 @pytest.mark.parametrize(
     "tg_kwargs",
     [
         pytest.param({"discriminator_field": "kind"}, id="discriminated"),
         pytest.param({"union_mode": "smart"}, id="smart"),
-        pytest.param({"union_mode": "left_to_right"}, id="left_to_right"),
+        pytest.param({"union_mode": "left_to_right"}, id="left-to-right"),
     ],
 )
 def test_validation_time_json_schema_empty_group(
@@ -340,7 +376,13 @@ def test_validation_time_json_schema_empty_group(
     }
 
 
-@pytest.mark.parametrize("mode", ["validation", "serialization"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param("validation", id="validation"),
+        pytest.param("serialization", id="serialization"),
+    ],
+)
 def test_validation_time_json_schema_empty_group_in_union(
     mode: ty.Literal["validation", "serialization"],
 ) -> None:
@@ -462,33 +504,3 @@ def test_validation_time_json_schema_empty_then_registered() -> None:
             "remote": "#/$defs/RemotePool",
         },
     }
-
-
-def test_validation_time_optional_field_no_members_runtime_validation() -> None:
-    """Optional empty polymorphic fields still accept None and reject non-null."""
-
-    class EmptyBase(
-        dynapydantic.SubclassTrackingModel,
-        discriminator_field="type",
-        union_realization="validation",
-    ):
-        pass
-
-    class Model(pydantic.BaseModel):
-        field: dynapydantic.Polymorphic[EmptyBase] | None = None
-
-    assert Model().field is None
-    assert Model(field=None).field is None
-    assert Model.model_validate_json('{"field": null}').field is None
-
-    with pytest.raises(
-        pydantic.ValidationError,
-        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
-    ):
-        Model(field={"type": "anything"})
-
-    with pytest.raises(
-        pydantic.ValidationError,
-        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
-    ):
-        Model.model_validate_json('{"field": {"type": "anything"}}')
