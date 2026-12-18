@@ -33,6 +33,36 @@ def test_validation_time_union_no_members() -> None:
         Model(field={"some": "dummy value"})
 
 
+def test_validation_time_optional_field_no_members_runtime_validation() -> None:
+    """Optional empty polymorphic fields still accept None and reject non-null."""
+
+    class EmptyBase(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="type",
+        union_realization="validation",
+    ):
+        pass
+
+    class Model(pydantic.BaseModel):
+        field: dynapydantic.Polymorphic[EmptyBase] | None = None
+
+    assert Model().field is None
+    assert Model(field=None).field is None
+    assert Model.model_validate_json('{"field": null}').field is None
+
+    with pytest.raises(
+        pydantic.ValidationError,
+        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
+    ):
+        Model(field={"type": "anything"})
+
+    with pytest.raises(
+        pydantic.ValidationError,
+        match=r"(?s)field.*Unable to produce a union.*dynapydantic_error",
+    ):
+        Model.model_validate_json('{"field": {"type": "anything"}}')
+
+
 def test_validation_kwargs_without_model_config() -> None:
     """Context is forwarded when validation info has no model config."""
     info = mock.Mock(context={"offset": 3}, config=None)
@@ -292,3 +322,185 @@ def test_validation_time_adapter_runtime_strict_json_validation() -> None:
 
     with pytest.raises(pydantic.ValidationError, match="value"):
         Model.model_validate_json('{"data": {"value": "1"}}', strict=True)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param("validation", id="validation"),
+        pytest.param("serialization", id="serialization"),
+    ],
+)
+@pytest.mark.parametrize(
+    "tg_kwargs",
+    [
+        pytest.param({"discriminator_field": "kind"}, id="discriminated"),
+        pytest.param({"union_mode": "smart"}, id="smart"),
+        pytest.param({"union_mode": "left_to_right"}, id="left-to-right"),
+    ],
+)
+def test_validation_time_json_schema_empty_group(
+    mode: ty.Literal["validation", "serialization"],
+    tg_kwargs: dict[str, ty.Any],
+) -> None:
+    """An empty validation-time group emits the unsatisfiable schema."""
+
+    class EmptyBase(
+        dynapydantic.SubclassTrackingModel,
+        union_realization="validation",
+        **tg_kwargs,
+    ):
+        pass
+
+    class Model(pydantic.BaseModel):
+        required: dynapydantic.Polymorphic[EmptyBase]
+        optional: dynapydantic.Polymorphic[EmptyBase] | None = None
+        described: dynapydantic.Polymorphic[EmptyBase] = pydantic.Field(
+            description="Plugin hook"
+        )
+
+    schema = Model.model_json_schema(mode=mode)
+    assert schema["properties"]["required"] == {
+        "not": {},
+        "title": "Required",
+    }
+    assert schema["properties"]["optional"] == {
+        "anyOf": [{"not": {}}, {"type": "null"}],
+        "default": None,
+        "title": "Optional",
+    }
+    assert schema["properties"]["described"] == {
+        "description": "Plugin hook",
+        "not": {},
+        "title": "Described",
+    }
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param("validation", id="validation"),
+        pytest.param("serialization", id="serialization"),
+    ],
+)
+def test_validation_time_json_schema_empty_group_in_union(
+    mode: ty.Literal["validation", "serialization"],
+) -> None:
+    """Models with empty polymorphic fields are not dropped from enclosing unions."""
+
+    class EmptyPool(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="type",
+        union_realization="validation",
+    ):
+        pass
+
+    class RunnerWithEmpty(pydantic.BaseModel):
+        kind: ty.Literal["with_empty"] = "with_empty"
+        sandbox_pool: dynapydantic.Polymorphic[EmptyPool] | None = None
+
+    class OtherRunner(pydantic.BaseModel):
+        kind: ty.Literal["other"] = "other"
+        value: int = 1
+
+    class DiscriminatedWrapper(pydantic.BaseModel):
+        runner: ty.Annotated[
+            RunnerWithEmpty | OtherRunner,
+            pydantic.Field(discriminator="kind"),
+        ]
+
+    class PlainWrapper(pydantic.BaseModel):
+        runner: RunnerWithEmpty | OtherRunner
+
+    disc_schema = DiscriminatedWrapper.model_json_schema(mode=mode)
+    assert "RunnerWithEmpty" in disc_schema["$defs"]
+    assert "OtherRunner" in disc_schema["$defs"]
+    runner_schema = disc_schema["properties"]["runner"]
+    assert runner_schema["discriminator"] == {
+        "propertyName": "kind",
+        "mapping": {
+            "with_empty": "#/$defs/RunnerWithEmpty",
+            "other": "#/$defs/OtherRunner",
+        },
+    }
+    assert {"$ref": "#/$defs/RunnerWithEmpty"} in runner_schema["oneOf"]
+    assert {"$ref": "#/$defs/OtherRunner"} in runner_schema["oneOf"]
+    assert disc_schema["$defs"]["RunnerWithEmpty"]["properties"]["sandbox_pool"] == {
+        "anyOf": [{"not": {}}, {"type": "null"}],
+        "default": None,
+        "title": "Sandbox Pool",
+    }
+
+    plain_schema = PlainWrapper.model_json_schema(mode=mode)
+    assert "RunnerWithEmpty" in plain_schema["$defs"]
+    assert "OtherRunner" in plain_schema["$defs"]
+    assert {"$ref": "#/$defs/RunnerWithEmpty"} in plain_schema["properties"]["runner"][
+        "anyOf"
+    ]
+    assert {"$ref": "#/$defs/OtherRunner"} in plain_schema["properties"]["runner"][
+        "anyOf"
+    ]
+
+
+def test_validation_time_json_schema_empty_then_registered() -> None:
+    """Schema updates from unsatisfiable to concrete once subclasses register."""
+
+    class Pool(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="type",
+        union_realization="validation",
+    ):
+        pass
+
+    class RunnerWithPool(pydantic.BaseModel):
+        kind: ty.Literal["with_pool"] = "with_pool"
+        pool: dynapydantic.Polymorphic[Pool] | None = None
+
+    class OtherRunner(pydantic.BaseModel):
+        kind: ty.Literal["other"] = "other"
+
+    class Wrapper(pydantic.BaseModel):
+        runner: ty.Annotated[
+            RunnerWithPool | OtherRunner,
+            pydantic.Field(discriminator="kind"),
+        ]
+
+    # Before any subclass is registered
+    empty_direct = RunnerWithPool.model_json_schema()
+    assert empty_direct["properties"]["pool"] == {
+        "anyOf": [{"not": {}}, {"type": "null"}],
+        "default": None,
+        "title": "Pool",
+    }
+
+    # Register one subclass
+    class LocalPool(Pool):
+        type: ty.Literal["local"] = "local"
+        size: int = 4
+
+    one_direct = RunnerWithPool.model_json_schema()
+    pool_any_of = one_direct["properties"]["pool"]["anyOf"]
+    assert {"not": {}} not in pool_any_of
+    assert {"type": "null"} in pool_any_of
+    assert any(
+        branch.get("title") == "LocalPool" or branch == {"$ref": "#/$defs/LocalPool"}
+        for branch in pool_any_of
+    )
+
+    # Register a second subclass
+    class RemotePool(Pool):
+        type: ty.Literal["remote"] = "remote"
+        endpoint: str
+
+    two_wrapper = Wrapper.model_json_schema()
+    assert "LocalPool" in two_wrapper["$defs"]
+    assert "RemotePool" in two_wrapper["$defs"]
+    pool_prop = two_wrapper["$defs"]["RunnerWithPool"]["properties"]["pool"]
+    disc_branch = next(b for b in pool_prop["anyOf"] if "discriminator" in b)
+    assert disc_branch["discriminator"] == {
+        "propertyName": "type",
+        "mapping": {
+            "local": "#/$defs/LocalPool",
+            "remote": "#/$defs/RemotePool",
+        },
+    }
