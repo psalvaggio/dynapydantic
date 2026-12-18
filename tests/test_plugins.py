@@ -5,6 +5,11 @@
 import importlib.metadata
 import math
 import pathlib
+import sys
+import types
+import typing as ty
+from collections.abc import Callable
+from functools import cache
 from unittest.mock import patch
 
 import pydantic
@@ -117,3 +122,289 @@ def test_json_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
     assert shapes == {
         f"#/$defs/{x}" for x in ("Circle", "Rectangle", "Square", "Triangle")
     }
+
+
+# ------ load_plugins(onfail=...) ----------------------------------------------
+
+TrackingBase = type[dynapydantic.SubclassTrackingModel]
+
+
+class _FakeEntryPoint:
+    """Minimal stand-in for importlib.metadata.EntryPoint"""
+
+    def __init__(
+        self,
+        name: str,
+        loader: Callable[[], ty.Any],
+        *,
+        module: str | None = None,
+    ) -> None:
+        self.name = name
+        self.module = module or f"demo_{name}"
+        self.value = f"{self.module}:{name}"
+        self._loader = loader
+
+    def load(self) -> ty.Any:  # noqa: ANN401
+        """Run the plugin loader"""
+        return self._loader()
+
+
+def _set_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+    eps: list[_FakeEntryPoint | importlib.metadata.EntryPoint],
+) -> None:
+    """Install `eps` as the entry points of the "test.plugins" group"""
+    for ep in eps:
+        if isinstance(ep, _FakeEntryPoint):
+            monkeypatch.setitem(sys.modules, ep.module, types.ModuleType(ep.module))
+
+    class _AllEntryPoints:
+        def select(
+            self, group: str
+        ) -> list[_FakeEntryPoint | importlib.metadata.EntryPoint]:
+            return eps if group == "test.plugins" else []
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", _AllEntryPoints)
+
+
+def _patch_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+    plugins: dict[str, Callable[[], None]],
+    names: list[str],
+) -> None:
+    """Make `names` (in order) the entry points of the "test.plugins" group"""
+    _set_entry_points(
+        monkeypatch, [_FakeEntryPoint(name, plugins[name]) for name in names]
+    )
+
+
+@pytest.fixture
+def tracking_base() -> TrackingBase:
+    """Make a fresh SubclassTrackingModel base with a test plugin entry point"""
+
+    class Base(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="kind",
+        discriminator_value_generator=lambda cls: cls.__name__.lower(),
+        plugin_entry_point="test.plugins",
+    ):
+        pass
+
+    return Base
+
+
+def _standard_plugins(base: TrackingBase) -> dict[str, Callable[[], None]]:
+    """Fake plugin bodies, cached to mimic sys.modules (a failed plugin re-runs)"""
+
+    def model(name: str, module: str) -> None:
+        pydantic.create_model(name, __base__=base, __module__=module)
+
+    @cache
+    def good() -> None:
+        model("Good", "demo_good")
+
+    @cache
+    def crash() -> None:
+        msg = "missing optional dependency"
+        raise ImportError(msg)
+
+    @cache
+    def bad_registration() -> None:
+        msg = "plugin author mistake"
+        raise dynapydantic.RegistrationError(msg)
+
+    @cache
+    def partial() -> None:
+        model("Partial", "demo_partial")
+        _ = base.__DYNAPYDANTIC__.type_adapter
+        msg = "crash after registering Partial"
+        raise RuntimeError(msg)
+
+    @cache
+    def duplicate() -> None:
+        model("Other", "demo_duplicate")
+        model("Good", "demo_duplicate")
+
+    @cache
+    def after() -> None:
+        model("After", "demo_after")
+
+    plugins = [
+        good,
+        crash,
+        bad_registration,
+        partial,
+        duplicate,
+        after,
+    ]
+    return {plugin.__name__: plugin for plugin in plugins}
+
+
+def _load(
+    base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+    names: list[str],
+    *,
+    onfail: ty.Literal["raise", "skip"] = "raise",
+    plugins: dict[str, Callable[[], None]] | None = None,
+) -> None:
+    """Patch the entry points to `names` (in order) and run load_plugins"""
+    _patch_entry_points(monkeypatch, plugins or _standard_plugins(base), names)
+    dynapydantic.load_plugins(base, onfail=onfail)
+
+
+def test_load_plugins_invalid_onfail(tracking_base: TrackingBase) -> None:
+    """An unrecognized onfail value fails fast with ConfigurationError"""
+    with pytest.raises(dynapydantic.ConfigurationError, match="invalid onfail"):
+        dynapydantic.load_plugins(
+            tracking_base,
+            onfail="bogus",  # type: ignore[bad-argument-type, ty:invalid-argument-type]
+        )
+
+
+def test_load_plugins_raise_aborts_on_first_crash(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default onfail="raise" propagates the error and stops discovery"""
+    with pytest.raises(ImportError, match="missing optional dependency"):
+        _load(tracking_base, monkeypatch, ["crash", "good"])
+    assert tracking_base.__DYNAPYDANTIC__.models == {}
+
+
+def test_load_plugins_onfail_skip_continues(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failing or malformed plugins are skipped with a warning"""
+    plugins = _standard_plugins(tracking_base)
+    eps: list[_FakeEntryPoint | importlib.metadata.EntryPoint] = [
+        _FakeEntryPoint("good", plugins["good"]),
+        _FakeEntryPoint("crash", plugins["crash"]),
+        _FakeEntryPoint("bad_registration", plugins["bad_registration"]),
+        importlib.metadata.EntryPoint("malformed", "not valid!", "test.plugins"),
+        _FakeEntryPoint("after", plugins["after"]),
+    ]
+    _set_entry_points(monkeypatch, eps)
+    with pytest.warns(UserWarning, match="Skipped plugin") as record:
+        dynapydantic.load_plugins(tracking_base, onfail="skip")
+
+    skipped = [str(w.message).split('"')[1] for w in record]
+    assert skipped == [
+        "demo_crash:crash",
+        "demo_bad_registration:bad_registration",
+        "not valid!",
+    ]
+    assert set(tracking_base.__DYNAPYDANTIC__.models) == {"good", "after"}
+
+
+def test_load_plugins_onfail_skip_rolls_back_partial_registration(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A plugin that registers then crashes is rolled back, so reloading works"""
+    plugins = _standard_plugins(tracking_base)
+    # partial is last so no later registration hides a stale cached adapter
+    names = ["good", "after", "partial"]
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="demo_partial"):
+            _load(tracking_base, monkeypatch, names, onfail="skip", plugins=plugins)
+
+    group = tracking_base.__DYNAPYDANTIC__
+    assert set(group.models) == {"good", "after"}
+    with pytest.raises(pydantic.ValidationError):
+        group.type_adapter.validate_python({"kind": "partial"})
+
+
+def test_load_plugins_onfail_skip_rolls_back_only_failed_modules(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep sibling plugins (even in a shared namespace), roll back the rest"""
+    monkeypatch.setitem(
+        sys.modules, "third_party_lib", types.ModuleType("third_party_lib")
+    )
+
+    @cache
+    def ns_good() -> None:
+        pydantic.create_model("Good", __base__=tracking_base, __module__="myns.good")
+
+    @cache
+    def ns_bad() -> None:
+        ns_good()  # healthy sibling plugin in the same namespace package
+        pydantic.create_model(
+            "External", __base__=tracking_base, __module__="third_party_lib"
+        )
+        pydantic.create_model("Broken", __base__=tracking_base, __module__="broken_dep")
+        pydantic.create_model("Bad", __base__=tracking_base, __module__="myns.bad")
+        msg = "crash after importing other modules"
+        raise ImportError(msg)
+
+    _set_entry_points(
+        monkeypatch,
+        [
+            _FakeEntryPoint("bad", ns_bad, module="myns.bad"),
+            _FakeEntryPoint("good", ns_good, module="myns.good"),
+        ],
+    )
+    with pytest.warns(UserWarning, match="myns.bad"):
+        dynapydantic.load_plugins(tracking_base, onfail="skip")
+    assert set(tracking_base.__DYNAPYDANTIC__.models) == {"good"}
+
+
+def test_load_plugins_onfail_skip_duplicate_value_raises(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A duplicate discriminator value raises, after rolling back its plugin"""
+    with pytest.raises(
+        dynapydantic.DuplicateDiscriminatorValueError, match='"good" identifier'
+    ):
+        _load(tracking_base, monkeypatch, ["good", "duplicate"], onfail="skip")
+    assert set(tracking_base.__DYNAPYDANTIC__.models) == {"good"}
+
+
+def test_load_plugins_onfail_skip_plain_tracking_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollback removes models from a plain TrackingGroup and warns at caller"""
+    group = dynapydantic.TrackingGroup(
+        name="test", discriminator_field="kind", plugin_entry_point="test.plugins"
+    )
+
+    def partial() -> None:
+        group.register("half")(pydantic.create_model("Half", __module__="demo_partial"))
+        msg = "crash after registering Half"
+        raise RuntimeError(msg)
+
+    _patch_entry_points(monkeypatch, {"partial": partial}, ["partial"])
+    with pytest.warns(UserWarning, match="demo_partial") as record:
+        group.load_plugins(onfail="skip")
+    assert record[0].filename == __file__
+    assert group.models == {}
+
+
+def test_load_plugins_onfail_skip_multi_level_hierarchy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed subclass registration does not leak into intermediate bases"""
+
+    class Root(
+        dynapydantic.SubclassTrackingModel,
+        discriminator_field="kind",
+        plugin_entry_point="test.plugins",
+    ):
+        pass
+
+    class Mid(Root, exclude_from_union=True, union_mode="smart"):
+        pass
+
+    def broken() -> None:
+        # Registers in Mid (smart union), then fails on Root (no discriminator).
+        pydantic.create_model("Broken", __base__=Mid, __module__="demo_broken")
+
+    _patch_entry_points(monkeypatch, {"broken": broken}, ["broken"])
+    with pytest.warns(UserWarning, match="demo_broken"):
+        dynapydantic.load_plugins(Root, onfail="skip")
+    assert Root.__DYNAPYDANTIC__.models == {}
+    assert Mid.__DYNAPYDANTIC__.models == {}

@@ -9,6 +9,7 @@ from .annotations import (
 from .exceptions import (
     AmbiguousDiscriminatorValueError,
     ConfigurationError,
+    DuplicateDiscriminatorValueError,
     Error,
     NoRegisteredTypesError,
     RegistrationError,
@@ -22,6 +23,7 @@ __all__ = [
     "AmbiguousDiscriminatorValueError",
     "ConfigurationError",
     "DiscriminatedConfig",
+    "DuplicateDiscriminatorValueError",
     "Error",
     "ModelConstructionTimeUnion",
     "NoRegisteredTypesError",

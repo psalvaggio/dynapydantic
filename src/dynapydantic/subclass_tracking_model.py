@@ -93,13 +93,20 @@ class SubclassTrackingModel(pydantic.BaseModel):
         # If we are going to be tracked, walk the entire MRO (to support
         # multi-level tree) and register ourselves with each one.
         if not cls.__DYNAPYDANTIC_STM_CONFIG__.exclude_from_union:
-            for base in cls.__mro__:
-                if (
-                    issubclass(base, SubclassTrackingModel)
-                    and base is not SubclassTrackingModel
-                    and not _is_uninstantiated_generic(base)
-                ):
-                    base.__DYNAPYDANTIC__.register_model(cls)
+            registered: list[TrackingGroup] = []
+            try:
+                for base in cls.__mro__:
+                    if (
+                        issubclass(base, SubclassTrackingModel)
+                        and base is not SubclassTrackingModel
+                        and not _is_uninstantiated_generic(base)
+                    ):
+                        base.__DYNAPYDANTIC__.register_model(cls)
+                        registered.append(base.__DYNAPYDANTIC__)
+            except Exception:
+                for group in registered:
+                    group._unregister_model(cls)  # noqa: SLF001
+                raise
 
 
 def _init_tracking_group(

@@ -179,6 +179,18 @@ The callable is invoked when `load_plugins()` runs. Entry points are provided
 by the plugin distributions, so installing a new plugin adds its models to
 the runtime union without changing the base package.
 
+By default, a plugin whose entry point raises aborts `load_plugins()` and the
+remaining plugins are never loaded. Pass `onfail="skip"` to instead roll back
+the failed plugin's registrations, emit a warning, and continue with the rest:
+
+```python
+dynapydantic.load_plugins(Animal, onfail="skip")
+```
+
+A duplicate discriminator value (`DuplicateDiscriminatorValueError`) always
+raises, even with `onfail="skip"`, so two plugins never silently compete for
+the same value.
+
 For reliable plugin discovery, use a discriminator-based union. Discriminator
 values must be unique within a tracking group, and concrete subclasses should
 normally declare the discriminator field with a `typing.Literal` value. The

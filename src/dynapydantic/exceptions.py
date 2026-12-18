@@ -9,6 +9,10 @@ class RegistrationError(Error):
     """Occurs when a model cannot be registered"""
 
 
+class DuplicateDiscriminatorValueError(RegistrationError):
+    """Occurs when a discriminator value is already used by another model"""
+
+
 class AmbiguousDiscriminatorValueError(Error):
     """Occurs when the discriminator value is ambiguous"""
 

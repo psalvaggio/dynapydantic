@@ -1,6 +1,7 @@
 """Base class for dynamic pydantic models"""
 
 import contextlib
+import sys
 import typing as ty
 import warnings
 
@@ -10,12 +11,23 @@ import pydantic_core
 
 from .exceptions import (
     AmbiguousDiscriminatorValueError,
+    ConfigurationError,
+    DuplicateDiscriminatorValueError,
     NoRegisteredTypesError,
     RegistrationError,
 )
 from .union_mode import DiscriminatedConfig, UnionMode
 
+if ty.TYPE_CHECKING:
+    import importlib.metadata
+
 _ModelT = ty.TypeVar("_ModelT", bound=pydantic.BaseModel)
+
+OnFail = ty.Literal["raise", "skip"]
+"""What `TrackingGroup.load_plugins` should do when a plugin entry point fails.
+
+"raise" propagates the error, "skip" rolls the plugin back and continues.
+"""
 
 
 def _inject_discriminator_field(
@@ -197,17 +209,90 @@ class TrackingGroup(pydantic.BaseModel):
             else None
         )
 
-    def load_plugins(self) -> None:
-        """Load plugins to discover/register additional models"""
+    def load_plugins(self, *, onfail: OnFail = "raise") -> None:
+        """Load plugins to discover/register additional models
+
+        Parameters
+        ----------
+        onfail
+            `"raise"` (the default) propagates plugin errors. `"skip"` rolls
+            back the failed plugin, warns, and continues. A
+            `DuplicateDiscriminatorValueError` always raises.
+        """
+        if onfail not in ("raise", "skip"):
+            msg = f'invalid onfail {onfail!r}, must be "raise" or "skip"'
+            raise ConfigurationError(msg)
         if self.plugin_entry_point is None:
             return
 
         from importlib.metadata import entry_points  # noqa: PLC0415
 
-        for ep in entry_points().select(group=self.plugin_entry_point):
-            plugin = ep.load()
-            if callable(plugin):
-                plugin()
+        eps = list(entry_points().select(group=self.plugin_entry_point))
+        for ep in eps:
+            before = set(self.models)
+            try:
+                plugin = ep.load()
+                if callable(plugin):
+                    plugin()
+            except Exception as error:
+                if onfail == "raise":
+                    raise
+                if self.models.keys() - before:
+                    self._rollback(ep, eps, before)
+                if isinstance(error, DuplicateDiscriminatorValueError):
+                    raise
+                warnings.warn(
+                    f'Skipped plugin "{ep.value}" of tracking group '
+                    f'"{self.name}": {type(error).__name__}: {error}',
+                    stacklevel=2,
+                )
+
+    def _rollback(
+        self,
+        failed_ep: "importlib.metadata.EntryPoint",
+        eps: "list[importlib.metadata.EntryPoint]",
+        before: set[str],
+    ) -> None:
+        """Unregister the models a failed plugin registered
+
+        Models from another entry point whose module finished importing stay,
+        as Python won't execute that module again. Everything else added since
+        `before` is removed from every group it joined.
+        """
+        failed_mod = None
+        with contextlib.suppress(AssertionError):
+            failed_mod = failed_ep.module
+        other_mods: set[str] = set()
+        for ep in eps:
+            with contextlib.suppress(AssertionError):
+                if ep is not failed_ep and ep.module != failed_mod:
+                    other_mods.add(ep.module)
+
+        failed = [
+            model
+            for key, model in self.models.items()
+            if key not in before
+            and not (
+                model.__module__ in sys.modules
+                and any(
+                    model.__module__ == m or model.__module__.startswith(f"{m}.")
+                    for m in other_mods
+                )
+            )
+        ]
+        for model in failed:
+            self._unregister_model(model)
+            for base in model.__mro__:
+                if isinstance(
+                    group := getattr(base, "__DYNAPYDANTIC__", None), TrackingGroup
+                ):
+                    group._unregister_model(model)  # noqa: SLF001
+
+    def _unregister_model(self, cls: type[pydantic.BaseModel]) -> None:
+        """Remove all registrations of `cls` from this group"""
+        for key in [k for k, v in self.models.items() if v is cls]:
+            del self.models[key]
+            self._generation += 1
 
     @ty.overload
     def register(
@@ -384,7 +469,7 @@ class TrackingGroup(pydantic.BaseModel):
     def generation(self) -> int:
         """The generation of the tracking group.
 
-        This is a counter that increments every time a new registration occurs
+        This is a counter that increments every time the registered models change
         """
         return self._generation
 
@@ -454,7 +539,7 @@ class TrackingGroup(pydantic.BaseModel):
                     f'Cannot register {cls.__name__} under the "{key}" '
                     f"identifier, which is already in use by {other.__name__}."
                 )
-                raise RegistrationError(msg)
+                raise DuplicateDiscriminatorValueError(msg)
         else:
             self._generation += 1
             self.models[key] = cls
