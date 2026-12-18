@@ -15,7 +15,7 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import PydanticCustomError, core_schema
 
-from .exceptions import ConfigurationError, Error
+from .exceptions import ConfigurationError, Error, NoRegisteredTypesError
 from .tracking_group import TrackingGroup
 from .union_mode import UnionRealization
 from .version_check import pydantic_ge
@@ -327,7 +327,9 @@ class ValidationTimeAdapter:
         Runs whenever JSON schema generation actually happens (e.g. a call to
         `model_json_schema()`), not when the core schema was first built.
         Reflects whatever subclasses are registered with the `TrackingGroup`
-        at the time of the call.
+        at the time of the call. When no subclasses are registered yet, returns
+        the unsatisfiable schema `{"not": {}}` so optional fields and enclosing
+        unions still produce valid schemas instead of omitting branches.
 
         Parameters
         ----------
@@ -339,7 +341,8 @@ class ValidationTimeAdapter:
         Returns
         -------
         JsonSchemaValue
-            JSON schema for the field
+            JSON schema for the field. If no subclasses are registered, this is
+            the unsatisfiable schema `{"not": {}}`.
 
         Raises
         ------
@@ -354,6 +357,8 @@ class ValidationTimeAdapter:
 
         try:
             union_schema = source_type.__DYNAPYDANTIC__.type_adapter.core_schema
+        except NoRegisteredTypesError:
+            return {"not": {}}
         except Error as e:
             msg = str(e)
             raise PydanticInvalidForJsonSchema(msg) from e
