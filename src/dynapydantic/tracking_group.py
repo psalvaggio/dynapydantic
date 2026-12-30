@@ -6,7 +6,9 @@ import sys
 import threading
 import typing as ty
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 import pydantic
 import pydantic.fields
@@ -113,11 +115,9 @@ class TrackingGroup(pydantic.BaseModel):
             "function, additional models may be declared in the function."
         ),
     )
-    models: dict[str, type[pydantic.BaseModel]] = pydantic.Field(
-        {},
-        description="The tracked models",
+    _models: dict[str, type[pydantic.BaseModel]] = pydantic.PrivateAttr(
+        default_factory=dict
     )
-
     _generation: int = pydantic.PrivateAttr(default=0)
     _adapter: pydantic.TypeAdapter | None = pydantic.PrivateAttr(default=None)
     _adapter_generation: int = pydantic.PrivateAttr(default=-1)
@@ -127,6 +127,11 @@ class TrackingGroup(pydantic.BaseModel):
     _plugin_lock: threading.RLock = pydantic.PrivateAttr(
         default_factory=threading.RLock
     )
+
+    @property
+    def models(self) -> Mapping[str, type[pydantic.BaseModel]]:
+        """Read-only live view of the tracked models."""
+        return MappingProxyType(self._models)
 
     @pydantic.model_validator(mode="after")
     def _ensure_union_mode(self) -> "TrackingGroup":
@@ -426,7 +431,7 @@ class TrackingGroup(pydantic.BaseModel):
         NoRegisteredTypesError
             If no types have been registered yet.
         """
-        n = len(self.models)
+        n = len(self._models)
         if n == 0:
             msg = (
                 "Unable to produce a union from the tracking group "
@@ -434,7 +439,7 @@ class TrackingGroup(pydantic.BaseModel):
             )
             raise NoRegisteredTypesError(msg)
         if n == 1:
-            return next(iter(self.models.values()))
+            return next(iter(self._models.values()))
 
         union_mode = "smart" if plain else self.union_mode
 
@@ -443,14 +448,15 @@ class TrackingGroup(pydantic.BaseModel):
                 # This is significantly faster than |'ing into a UnionType
                 ty.Union[  # noqa: UP007
                     tuple(  # type: ignore[not-a-type]
-                        ty.Annotated[x, pydantic.Tag(v)] for v, x in self.models.items()
+                        ty.Annotated[x, pydantic.Tag(v)]
+                        for v, x in self._models.items()
                     )
                 ],
                 pydantic.Field(discriminator=union_mode.discriminator_field),
             ]
 
         plain_union = ty.Union[  # noqa: UP007
-            tuple(self.models.values())  # type: ignore[not-a-type]
+            tuple(self._models.values())  # type: ignore[not-a-type]
         ]
         if union_mode == "left_to_right":
             return ty.Annotated[plain_union, pydantic.Field(union_mode="left_to_right")]
@@ -526,7 +532,7 @@ class TrackingGroup(pydantic.BaseModel):
         cls
             The model to register.
         """
-        if (other := self.models.get(key)) is not None:
+        if (other := self._models.get(key)) is not None:
             if other is not cls:
                 msg = (
                     f'Cannot register {cls.__name__} under the "{key}" '
@@ -535,4 +541,4 @@ class TrackingGroup(pydantic.BaseModel):
                 raise DuplicateDiscriminatorValueError(msg)
         else:
             self._generation += 1
-            self.models[key] = cls
+            self._models[key] = cls
