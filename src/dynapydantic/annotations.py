@@ -2,7 +2,7 @@
 
 import enum
 import typing as ty
-import warnings
+import warnings  # type: ignore[unused-import]
 
 from pydantic import GetCoreSchemaHandler, PydanticSchemaGenerationError
 from pydantic_core import core_schema
@@ -35,7 +35,7 @@ if ty.TYPE_CHECKING:  # pragma: no cover
     ValidationTimeUnion = ty.Annotated[ModelT, ...]
 else:
 
-    class ModelConstructionTimeUnion:
+    class ModelConstructionTimeUnion:  # type: ignore[inactive-code]
         """Override the union realization to model-construction time.
 
         Use this annotation to wrap a type inside of a `Polymorphic`
@@ -79,7 +79,7 @@ if ty.TYPE_CHECKING:  # pragma: no cover
     Polymorphic = ty.Annotated[ModelT, ...]
 else:
 
-    class Polymorphic:
+    class Polymorphic:  # type: ignore[inactive-code]
         """Annotation used to mark a type as having duck-typing behavior
 
         This annotation is only valid for SubclassTrackingModel's.
@@ -164,23 +164,24 @@ def _polymorphic_cgi(
     return ty.Annotated[cls, *metadata, adapter]  # type: ignore[bad-return]
 
 
-_UnionT = ty.TypeVar("_UnionT", bound=TrackingGroup | SubclassTrackingModel)
+if ty.TYPE_CHECKING:  # pragma: no cover
+    Union = ty.Annotated[ModelT, ...]
+else:
 
+    class Union:  # type: ignore[inactive-code]
+        """Annotation used to get the union out of a dynapydantic entity
 
-class Union(ty.Generic[_UnionT]):
-    """Annotation used to get the union out of a dynapydantic entity
+        This annotation is primarily used for using the union of all models in
+        a `TrackingGroup` as a field annotation. It can be used with
+        `SubclassTrackingModel`, but in general, `Polymorphic` is preferable.
+        """
 
-    This annotation is primarily used for using the union of all models in
-    a `TrackingGroup` as a field annotation. It can be used with
-    `SubclassTrackingModel`, but in general, `Polymorphic` is preferable.
-    """
+        @ty.overload
+        def __class_getitem__(cls, item: type[ModelT]) -> type[ModelT]: ...
 
-    @ty.overload
-    def __class_getitem__(cls, item: type[ModelT]) -> type[ModelT]: ...
+        @ty.overload
+        def __class_getitem__(cls, item: TrackingGroup) -> ty.Any: ...  # noqa: ANN401
 
-    @ty.overload
-    def __class_getitem__(cls, item: TrackingGroup) -> ty.Any: ...  # noqa: ANN401
-
-    def __class_getitem__(cls, item: TrackingGroup | type[ModelT]) -> object:
-        """Return the union"""
-        return union(item)
+        def __class_getitem__(cls, item: TrackingGroup | type[ModelT]) -> object:
+            """Return the union"""
+            return union(item)

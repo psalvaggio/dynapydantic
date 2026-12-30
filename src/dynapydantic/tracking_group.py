@@ -27,7 +27,7 @@ OnFail = ty.Literal["raise", "warn"]
 
 "raise" propagates the error; "warn" emits a warning and continues. Plugin
 side effects are not rolled back. Each entry point is attempted at most once
-per tracking group.
+per tracking group. A later call in "raise" mode re-raises a cached failure.
 """
 
 _ModelT = ty.TypeVar("_ModelT", bound=pydantic.BaseModel)
@@ -121,7 +121,9 @@ class TrackingGroup(pydantic.BaseModel):
     _generation: int = pydantic.PrivateAttr(default=0)
     _adapter: pydantic.TypeAdapter | None = pydantic.PrivateAttr(default=None)
     _adapter_generation: int = pydantic.PrivateAttr(default=-1)
-    _attempted_plugins: set[tuple[str, str]] = pydantic.PrivateAttr(default_factory=set)
+    _plugin_results: dict[tuple[str, str], Exception | None] = pydantic.PrivateAttr(
+        default_factory=dict
+    )
     _plugin_lock: threading.RLock = pydantic.PrivateAttr(
         default_factory=threading.RLock
     )
@@ -226,7 +228,8 @@ class TrackingGroup(pydantic.BaseModel):
             `DynapydanticPluginLoadWarning` and continues after plugin errors.
             Registrations and other side effects from a failed plugin are not
             rolled back. Each entry point is attempted at most once per
-            tracking group, even if it fails. A
+            tracking group, even if it fails. A cached failure is re-raised
+            on later calls in `"raise"` mode. A
             `DuplicateDiscriminatorValueError` always raises.
 
         Raises
@@ -247,16 +250,23 @@ class TrackingGroup(pydantic.BaseModel):
         with self._plugin_lock:
             for ep in entry_points().select(group=self.plugin_entry_point):
                 key = (ep.name, ep.value)
-                if key in self._attempted_plugins:
+                if key in self._plugin_results:
+                    error = self._plugin_results[key]
+                    if error is not None and (
+                        onfail == "raise"
+                        or isinstance(error, DuplicateDiscriminatorValueError)
+                    ):
+                        raise error
                     continue
                 # Record before loading so recursive calls and failures after
                 # partial registration cannot cause this plugin to run twice.
-                self._attempted_plugins.add(key)
+                self._plugin_results[key] = None
                 try:
                     plugin = ep.load()
                     if callable(plugin):
                         plugin()
                 except Exception as error:
+                    self._plugin_results[key] = error
                     if onfail == "raise" or isinstance(
                         error, DuplicateDiscriminatorValueError
                     ):
@@ -273,7 +283,7 @@ class TrackingGroup(pydantic.BaseModel):
                             skip_file_prefixes=(f"{Path(__file__).parent}{os.sep}",),
                         )
                     else:
-                        warnings.warn(
+                        warnings.warn(  # type: ignore[unreachable-code]
                             message, DynapydanticPluginLoadWarning, stacklevel=2
                         )
 

@@ -456,7 +456,7 @@ def test_load_plugins_onfail_warn_plain_tracking_group(
 
     expected_filename = __file__
     if use_free_function and sys.version_info < (3, 12):
-        expected_filename = str(
+        expected_filename = str(  # type: ignore[inactive-code]
             pathlib.Path(dynapydantic.__file__).with_name("free_funcs.py")
         )
     assert pathlib.Path(record[0].filename) == pathlib.Path(expected_filename)
@@ -473,8 +473,8 @@ def test_load_plugins_attempts_each_entry_point_once(
     """A failed real module and successful plugin are each attempted once"""
     context = types.ModuleType("plugin_test_context")
     state: list[str] = []
-    context.base = tracking_base  # type: ignore[missing-attribute, ty:unresolved-attribute]
-    context.calls = state  # type: ignore[missing-attribute, ty:unresolved-attribute]
+    context.base = tracking_base  # type: ignore[missing-attribute, ty:missing-attribute]
+    context.calls = state  # type: ignore[missing-attribute, ty:missing-attribute]
     monkeypatch.setitem(sys.modules, context.__name__, context)
     monkeypatch.delitem(sys.modules, "real_broken_plugin", raising=False)
     monkeypatch.delitem(sys.modules, "real_good_plugin", raising=False)
