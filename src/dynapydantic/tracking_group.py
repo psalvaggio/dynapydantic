@@ -3,6 +3,7 @@
 import contextlib
 import os
 import sys
+import threading
 import typing as ty
 import warnings
 from pathlib import Path
@@ -121,6 +122,9 @@ class TrackingGroup(pydantic.BaseModel):
     _adapter: pydantic.TypeAdapter | None = pydantic.PrivateAttr(default=None)
     _adapter_generation: int = pydantic.PrivateAttr(default=-1)
     _attempted_plugins: set[tuple[str, str]] = pydantic.PrivateAttr(default_factory=set)
+    _plugin_lock: threading.RLock = pydantic.PrivateAttr(
+        default_factory=threading.RLock
+    )
 
     @pydantic.model_validator(mode="after")
     def _ensure_union_mode(self) -> "TrackingGroup":
@@ -240,35 +244,38 @@ class TrackingGroup(pydantic.BaseModel):
 
         from importlib.metadata import entry_points  # noqa: PLC0415
 
-        for ep in entry_points().select(group=self.plugin_entry_point):
-            key = (ep.name, ep.value)
-            if key in self._attempted_plugins:
-                continue
-            # Record before loading so recursive calls and failures after
-            # partial registration cannot cause this plugin to run twice.
-            self._attempted_plugins.add(key)
-            try:
-                plugin = ep.load()
-                if callable(plugin):
-                    plugin()
-            except Exception as error:
-                if onfail == "raise" or isinstance(
-                    error, DuplicateDiscriminatorValueError
-                ):
-                    raise
-                message = (
-                    f'Plugin "{ep.name}" ({ep.value}) of tracking group '
-                    f'"{self.name}" failed; continuing: '
-                    f"{type(error).__name__}: {error}"
-                )
-                if sys.version_info >= (3, 12):
-                    warnings.warn(
-                        message,
-                        DynapydanticPluginLoadWarning,
-                        skip_file_prefixes=(f"{Path(__file__).parent}{os.sep}",),
+        with self._plugin_lock:
+            for ep in entry_points().select(group=self.plugin_entry_point):
+                key = (ep.name, ep.value)
+                if key in self._attempted_plugins:
+                    continue
+                # Record before loading so recursive calls and failures after
+                # partial registration cannot cause this plugin to run twice.
+                self._attempted_plugins.add(key)
+                try:
+                    plugin = ep.load()
+                    if callable(plugin):
+                        plugin()
+                except Exception as error:
+                    if onfail == "raise" or isinstance(
+                        error, DuplicateDiscriminatorValueError
+                    ):
+                        raise
+                    message = (
+                        f'Plugin "{ep.name}" ({ep.value}) of tracking group '
+                        f'"{self.name}" failed; continuing: '
+                        f"{type(error).__name__}: {error}"
                     )
-                else:
-                    warnings.warn(message, DynapydanticPluginLoadWarning, stacklevel=2)
+                    if sys.version_info >= (3, 12):
+                        warnings.warn(
+                            message,
+                            DynapydanticPluginLoadWarning,
+                            skip_file_prefixes=(f"{Path(__file__).parent}{os.sep}",),
+                        )
+                    else:
+                        warnings.warn(
+                            message, DynapydanticPluginLoadWarning, stacklevel=2
+                        )
 
     @ty.overload
     def register(

@@ -6,6 +6,7 @@ import importlib.metadata
 import math
 import pathlib
 import sys
+import threading
 import types
 import typing as ty
 import warnings
@@ -420,7 +421,13 @@ def test_load_plugins_onfail_warn_duplicate_value_raises(
     assert set(tracking_base.__DYNAPYDANTIC__.models) == {"good", "other"}
 
 
-@pytest.mark.parametrize("use_free_function", [False, True])
+@pytest.mark.parametrize(
+    "use_free_function",
+    [
+        pytest.param(False, id="tg-method"),
+        pytest.param(True, id="free-func"),
+    ],
+)
 def test_load_plugins_onfail_warn_plain_tracking_group(
     monkeypatch: pytest.MonkeyPatch,
     use_free_function: bool,
@@ -509,6 +516,55 @@ def test_load_plugins_attempts_each_entry_point_once(
     assert record == []
     assert state == ["called"]
     assert set(tracking_base.__DYNAPYDANTIC__.models) == {"partial"}
+
+
+def test_concurrent_load_plugins_waits_for_in_progress_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A concurrent caller waits until plugin registration has completed."""
+    group = dynapydantic.TrackingGroup(
+        name="test", discriminator_field="kind", plugin_entry_point="test.plugins"
+    )
+    plugin_started = threading.Event()
+    finish_plugin = threading.Event()
+    second_call_started = threading.Event()
+    second_call_finished = threading.Event()
+
+    def load_plugin() -> None:
+        plugin_started.set()
+        assert finish_plugin.wait(timeout=5)
+
+        class PluginModel(pydantic.BaseModel):
+            kind: ty.Literal["plugin"]
+
+        group.register_model(PluginModel)
+
+    _set_entry_points(monkeypatch, [_FakeEntryPoint("slow", load_plugin)])
+
+    first = threading.Thread(target=group.load_plugins)
+
+    def load_from_second_thread() -> None:
+        second_call_started.set()
+        group.load_plugins()
+        second_call_finished.set()
+
+    second = threading.Thread(target=load_from_second_thread)
+    first.start()
+    try:
+        assert plugin_started.wait(timeout=5)
+        second.start()
+        assert second_call_started.wait(timeout=5)
+        assert not second_call_finished.wait(timeout=0.1)
+    finally:
+        finish_plugin.set()
+        first.join(timeout=5)
+        if second.ident is not None:
+            second.join(timeout=5)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert second_call_finished.is_set()
+    assert set(group.models) == {"plugin"}
 
 
 def test_load_plugins_onfail_warn_keeps_partial_hierarchy_registration(
