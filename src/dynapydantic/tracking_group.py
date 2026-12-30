@@ -10,10 +10,20 @@ import pydantic_core
 
 from .exceptions import (
     AmbiguousDiscriminatorValueError,
+    ConfigurationError,
+    DuplicateDiscriminatorValueError,
+    DynapydanticPluginLoadWarning,
     NoRegisteredTypesError,
     RegistrationError,
 )
 from .union_mode import DiscriminatedConfig, UnionMode
+
+OnFail = ty.Literal["raise", "warn"]
+"""What `TrackingGroup.load_plugins` should do when a plugin entry point fails.
+
+"raise" propagates the error; "warn" emits a warning and continues. Plugin
+side effects are not rolled back.
+"""
 
 _ModelT = ty.TypeVar("_ModelT", bound=pydantic.BaseModel)
 
@@ -197,17 +207,42 @@ class TrackingGroup(pydantic.BaseModel):
             else None
         )
 
-    def load_plugins(self) -> None:
-        """Load plugins to discover/register additional models"""
+    def load_plugins(self, *, onfail: OnFail = "raise") -> None:
+        """Load plugins to discover/register additional models.
+
+        Parameters
+        ----------
+        onfail
+            `"raise"` (the default) propagates plugin errors. `"warn"` emits a
+            `DynapydanticPluginLoadWarning` and continues after plugin errors.
+            Registrations and other side effects from a failed plugin are not
+            rolled back. A `DuplicateDiscriminatorValueError` always raises.
+        """
+        if onfail not in ("raise", "warn"):
+            msg = f'invalid onfail {onfail!r}, must be "raise" or "warn"'
+            raise ConfigurationError(msg)
         if self.plugin_entry_point is None:
             return
 
         from importlib.metadata import entry_points  # noqa: PLC0415
 
         for ep in entry_points().select(group=self.plugin_entry_point):
-            plugin = ep.load()
-            if callable(plugin):
-                plugin()
+            try:
+                plugin = ep.load()
+                if callable(plugin):
+                    plugin()
+            except Exception as error:
+                if onfail == "raise" or isinstance(
+                    error, DuplicateDiscriminatorValueError
+                ):
+                    raise
+                warnings.warn(
+                    f'Plugin "{ep.value}" of tracking group '
+                    f'"{self.name}" failed; continuing: '
+                    f"{type(error).__name__}: {error}",
+                    DynapydanticPluginLoadWarning,
+                    stacklevel=2,
+                )
 
     @ty.overload
     def register(
@@ -454,7 +489,7 @@ class TrackingGroup(pydantic.BaseModel):
                     f'Cannot register {cls.__name__} under the "{key}" '
                     f"identifier, which is already in use by {other.__name__}."
                 )
-                raise RegistrationError(msg)
+                raise DuplicateDiscriminatorValueError(msg)
         else:
             self._generation += 1
             self.models[key] = cls

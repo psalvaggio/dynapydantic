@@ -9,6 +9,8 @@ from .annotations import (
 from .exceptions import (
     AmbiguousDiscriminatorValueError,
     ConfigurationError,
+    DuplicateDiscriminatorValueError,
+    DynapydanticPluginLoadWarning,
     Error,
     NoRegisteredTypesError,
     RegistrationError,
@@ -22,6 +24,8 @@ __all__ = [
     "AmbiguousDiscriminatorValueError",
     "ConfigurationError",
     "DiscriminatedConfig",
+    "DuplicateDiscriminatorValueError",
+    "DynapydanticPluginLoadWarning",
     "Error",
     "ModelConstructionTimeUnion",
     "NoRegisteredTypesError",

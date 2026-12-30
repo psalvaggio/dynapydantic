@@ -78,7 +78,7 @@ def test_load_plugins_tg() -> None:
     ) as mock_lp:
         dynapydantic.load_plugins(group)
 
-    mock_lp.assert_called_once_with(group)
+    mock_lp.assert_called_once_with(group, onfail="raise")
 
 
 def test_load_plugins_stm() -> None:
@@ -98,7 +98,7 @@ def test_load_plugins_stm() -> None:
     ) as mock_lp:
         dynapydantic.load_plugins(Base)
 
-    mock_lp.assert_called_once_with(Base.__DYNAPYDANTIC__)
+    mock_lp.assert_called_once_with(Base.__DYNAPYDANTIC__, onfail="raise")
 
 
 def test_load_plugins_other() -> None:
