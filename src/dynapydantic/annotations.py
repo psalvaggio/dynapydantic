@@ -164,24 +164,20 @@ def _polymorphic_cgi(
     return ty.Annotated[cls, *metadata, adapter]  # type: ignore[bad-return]
 
 
-if ty.TYPE_CHECKING:  # pragma: no cover
-    Union = ty.Annotated[ModelT, ...]
-else:
+class Union:
+    """Annotation used to get the union out of a dynapydantic entity
 
-    class Union:  # type: ignore[inactive-code]
-        """Annotation used to get the union out of a dynapydantic entity
+    This annotation is primarily used for using the union of all models in
+    a `TrackingGroup` as a field annotation. It can be used with
+    `SubclassTrackingModel`, but in general, `Polymorphic` is preferable.
+    """
 
-        This annotation is primarily used for using the union of all models in
-        a `TrackingGroup` as a field annotation. It can be used with
-        `SubclassTrackingModel`, but in general, `Polymorphic` is preferable.
-        """
+    @ty.overload
+    def __class_getitem__(cls, item: type[ModelT]) -> type[ModelT]: ...
 
-        @ty.overload
-        def __class_getitem__(cls, item: type[ModelT]) -> type[ModelT]: ...
+    @ty.overload
+    def __class_getitem__(cls, item: TrackingGroup) -> ty.Any: ...  # noqa: ANN401
 
-        @ty.overload
-        def __class_getitem__(cls, item: TrackingGroup) -> ty.Any: ...  # noqa: ANN401
-
-        def __class_getitem__(cls, item: TrackingGroup | type[ModelT]) -> object:
-            """Return the union"""
-            return union(item)
+    def __class_getitem__(cls, item: TrackingGroup | type[ModelT]) -> object:
+        """Return the union"""
+        return union(item)
