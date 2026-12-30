@@ -75,7 +75,15 @@ def load_plugins(
         plugin loading. `"warn"` emits a `DynapydanticPluginLoadWarning`
         and continues after plugin errors, except duplicate discriminator
         values, which always raise. Failed plugin side effects are not rolled
-        back.
+        back. Each entry point is attempted at most once per tracking group,
+        even if it fails.
+
+    Raises
+    ------
+    ConfigurationError
+        If `onfail` is not `"raise"` or `"warn"`.
+    DuplicateDiscriminatorValueError
+        If a plugin registers a duplicate discriminator value.
     """
     if isinstance(entity, TrackingGroup):
         entity.load_plugins(onfail=onfail)

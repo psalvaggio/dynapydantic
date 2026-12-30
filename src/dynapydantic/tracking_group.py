@@ -1,8 +1,11 @@
 """Base class for dynamic pydantic models"""
 
 import contextlib
+import os
+import sys
 import typing as ty
 import warnings
+from pathlib import Path
 
 import pydantic
 import pydantic.fields
@@ -22,7 +25,8 @@ OnFail = ty.Literal["raise", "warn"]
 """What `TrackingGroup.load_plugins` should do when a plugin entry point fails.
 
 "raise" propagates the error; "warn" emits a warning and continues. Plugin
-side effects are not rolled back.
+side effects are not rolled back. Each entry point is attempted at most once
+per tracking group.
 """
 
 _ModelT = ty.TypeVar("_ModelT", bound=pydantic.BaseModel)
@@ -116,6 +120,7 @@ class TrackingGroup(pydantic.BaseModel):
     _generation: int = pydantic.PrivateAttr(default=0)
     _adapter: pydantic.TypeAdapter | None = pydantic.PrivateAttr(default=None)
     _adapter_generation: int = pydantic.PrivateAttr(default=-1)
+    _attempted_plugins: set[tuple[str, str]] = pydantic.PrivateAttr(default_factory=set)
 
     @pydantic.model_validator(mode="after")
     def _ensure_union_mode(self) -> "TrackingGroup":
@@ -216,7 +221,16 @@ class TrackingGroup(pydantic.BaseModel):
             `"raise"` (the default) propagates plugin errors. `"warn"` emits a
             `DynapydanticPluginLoadWarning` and continues after plugin errors.
             Registrations and other side effects from a failed plugin are not
-            rolled back. A `DuplicateDiscriminatorValueError` always raises.
+            rolled back. Each entry point is attempted at most once per
+            tracking group, even if it fails. A
+            `DuplicateDiscriminatorValueError` always raises.
+
+        Raises
+        ------
+        ConfigurationError
+            If `onfail` is not `"raise"` or `"warn"`.
+        DuplicateDiscriminatorValueError
+            If a plugin registers a duplicate discriminator value.
         """
         if onfail not in ("raise", "warn"):
             msg = f'invalid onfail {onfail!r}, must be "raise" or "warn"'
@@ -227,6 +241,12 @@ class TrackingGroup(pydantic.BaseModel):
         from importlib.metadata import entry_points  # noqa: PLC0415
 
         for ep in entry_points().select(group=self.plugin_entry_point):
+            key = (ep.name, ep.value)
+            if key in self._attempted_plugins:
+                continue
+            # Record before loading so recursive calls and failures after
+            # partial registration cannot cause this plugin to run twice.
+            self._attempted_plugins.add(key)
             try:
                 plugin = ep.load()
                 if callable(plugin):
@@ -236,13 +256,19 @@ class TrackingGroup(pydantic.BaseModel):
                     error, DuplicateDiscriminatorValueError
                 ):
                     raise
-                warnings.warn(
-                    f'Plugin "{ep.value}" of tracking group '
+                message = (
+                    f'Plugin "{ep.name}" ({ep.value}) of tracking group '
                     f'"{self.name}" failed; continuing: '
-                    f"{type(error).__name__}: {error}",
-                    DynapydanticPluginLoadWarning,
-                    stacklevel=2,
+                    f"{type(error).__name__}: {error}"
                 )
+                if sys.version_info >= (3, 12):
+                    warnings.warn(
+                        message,
+                        DynapydanticPluginLoadWarning,
+                        skip_file_prefixes=(f"{Path(__file__).parent}{os.sep}",),
+                    )
+                else:
+                    warnings.warn(message, DynapydanticPluginLoadWarning, stacklevel=2)
 
     @ty.overload
     def register(

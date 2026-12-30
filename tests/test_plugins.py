@@ -8,6 +8,7 @@ import pathlib
 import sys
 import types
 import typing as ty
+import warnings
 from collections.abc import Callable
 from functools import cache
 from unittest.mock import patch
@@ -294,7 +295,7 @@ def test_load_plugins_onfail_warn_continues(
     _set_entry_points(monkeypatch, eps)
     with pytest.warns(
         dynapydantic.DynapydanticPluginLoadWarning,
-        match='Plugin ".*" of tracking group',
+        match=r'Plugin ".*" \(.*\) of tracking group',
     ) as record:
         dynapydantic.load_plugins(tracking_base, onfail="warn")
 
@@ -302,7 +303,7 @@ def test_load_plugins_onfail_warn_continues(
         warning.category is dynapydantic.DynapydanticPluginLoadWarning
         for warning in record
     )
-    failed = [str(w.message).split('"')[1] for w in record]
+    failed = [str(w.message).split("(")[1].split(")")[0] for w in record]
     assert failed == [
         "demo_crash:crash",
         "demo_bad_registration:bad_registration",
@@ -419,10 +420,12 @@ def test_load_plugins_onfail_warn_duplicate_value_raises(
     assert set(tracking_base.__DYNAPYDANTIC__.models) == {"good", "other"}
 
 
+@pytest.mark.parametrize("use_free_function", [False, True])
 def test_load_plugins_onfail_warn_plain_tracking_group(
     monkeypatch: pytest.MonkeyPatch,
+    use_free_function: bool,
 ) -> None:
-    """Warn mode also keeps partial registration in a plain TrackingGroup"""
+    """Warnings point to either public API caller and keep partial registration"""
     group = dynapydantic.TrackingGroup(
         name="test", discriminator_field="kind", plugin_entry_point="test.plugins"
     )
@@ -433,12 +436,79 @@ def test_load_plugins_onfail_warn_plain_tracking_group(
         raise RuntimeError(msg)
 
     _patch_entry_points(monkeypatch, {"partial": partial}, ["partial"])
-    with pytest.warns(
-        dynapydantic.DynapydanticPluginLoadWarning, match="demo_partial"
-    ) as record:
-        group.load_plugins(onfail="warn")
-    assert record[0].filename == __file__
+    if use_free_function:
+        with pytest.warns(
+            dynapydantic.DynapydanticPluginLoadWarning, match="demo_partial"
+        ) as record:
+            dynapydantic.load_plugins(group, onfail="warn")
+    else:
+        with pytest.warns(
+            dynapydantic.DynapydanticPluginLoadWarning, match="demo_partial"
+        ) as record:
+            group.load_plugins(onfail="warn")
+
+    expected_filename = __file__
+    if use_free_function and sys.version_info < (3, 12):
+        expected_filename = str(
+            pathlib.Path(dynapydantic.__file__).with_name("free_funcs.py")
+        )
+    assert pathlib.Path(record[0].filename) == pathlib.Path(expected_filename)
     assert set(group.models) == {"half"}
+
+
+@pytest.mark.parametrize("onfail", ["raise", "warn"])
+def test_load_plugins_attempts_each_entry_point_once(
+    tracking_base: TrackingBase,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    onfail: ty.Literal["raise", "warn"],
+) -> None:
+    """A failed real module and successful plugin are each attempted once"""
+    context = types.ModuleType("plugin_test_context")
+    state: list[str] = []
+    context.base = tracking_base  # type: ignore[missing-attribute, ty:unresolved-attribute]
+    context.calls = state  # type: ignore[missing-attribute, ty:unresolved-attribute]
+    monkeypatch.setitem(sys.modules, context.__name__, context)
+    monkeypatch.delitem(sys.modules, "real_broken_plugin", raising=False)
+    monkeypatch.delitem(sys.modules, "real_good_plugin", raising=False)
+    monkeypatch.syspath_prepend(tmp_path)
+
+    (tmp_path / "real_broken_plugin.py").write_text(
+        "from plugin_test_context import base\n"
+        "import pydantic\n"
+        "pydantic.create_model('Partial', __base__=base, __module__=__name__)\n"
+        "raise ImportError('broken after registration')\n"
+    )
+    (tmp_path / "real_good_plugin.py").write_text(
+        "from plugin_test_context import calls\n"
+        "def load():\n"
+        "    calls.append('called')\n"
+        "    return None\n"
+    )
+    _set_entry_points(
+        monkeypatch,
+        [
+            importlib.metadata.EntryPoint(
+                name="broken", value="real_broken_plugin", group="test.plugins"
+            ),
+            importlib.metadata.EntryPoint(
+                name="good", value="real_good_plugin:load", group="test.plugins"
+            ),
+        ],
+    )
+
+    if onfail == "warn":
+        with pytest.warns(dynapydantic.DynapydanticPluginLoadWarning):
+            dynapydantic.load_plugins(tracking_base, onfail=onfail)
+    else:
+        with pytest.raises(ImportError, match="broken after registration"):
+            dynapydantic.load_plugins(tracking_base, onfail=onfail)
+    with warnings.catch_warnings(record=True) as record:
+        dynapydantic.load_plugins(tracking_base, onfail="warn")
+
+    assert record == []
+    assert state == ["called"]
+    assert set(tracking_base.__DYNAPYDANTIC__.models) == {"partial"}
 
 
 def test_load_plugins_onfail_warn_keeps_partial_hierarchy_registration(
