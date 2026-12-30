@@ -535,7 +535,7 @@ def test_concurrent_load_plugins_waits_for_in_progress_plugin(
         assert finish_plugin.wait(timeout=5)
 
         class PluginModel(pydantic.BaseModel):
-            kind: ty.Literal["plugin"]
+            kind: ty.Literal["plugin"] = "plugin"
 
         group.register_model(PluginModel)
 
