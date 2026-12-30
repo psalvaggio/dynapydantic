@@ -357,18 +357,12 @@ def test_that_the_union_works() -> None:
         # ty doesn't understand this (fair, it's a runtime annotation)
         field: dynapydantic.Union[group]  # type: ignore[ty:invalid-type-form]
 
-    assert UserModel(
-        field={"type": "A", "a": 5},  # type: ignore[bad-argument-type]
-    ).field == A(a=5)
-    assert UserModel(
-        field={"type": "B", "a": 5},  # type: ignore[bad-argument-type]
-    ).field == B(a=5)
+    assert UserModel(field={"type": "A", "a": 5}).field == A(a=5)
+    assert UserModel(field={"type": "B", "a": 5}).field == B(a=5)
 
     # Make sure only the right model is tried in validation
     with pytest.raises(pydantic.ValidationError) as exc_info:
-        UserModel(
-            field={"type": "B"},  # type: ignore[bad-argument-type]
-        )
+        UserModel(field={"type": "B"})
 
     assert exc_info.value.error_count() == 1
     assert exc_info.value.errors()[0]["loc"] == ("field", "B", "a")
