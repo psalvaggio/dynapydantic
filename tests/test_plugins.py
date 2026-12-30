@@ -518,6 +518,34 @@ def test_load_plugins_attempts_each_entry_point_once(
     assert set(tracking_base.__DYNAPYDANTIC__.models) == {"partial"}
 
 
+def test_load_plugins_reraises_cached_failure_in_raise_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cached failure is re-raised when a later call uses raise mode."""
+    group = dynapydantic.TrackingGroup(
+        name="test", discriminator_field="kind", plugin_entry_point="test.plugins"
+    )
+    calls = 0
+
+    def fail() -> None:
+        nonlocal calls
+        calls += 1
+        msg = "plugin failure"
+        raise RuntimeError(msg)
+
+    _set_entry_points(monkeypatch, [_FakeEntryPoint("broken", fail)])
+
+    with pytest.warns(
+        dynapydantic.DynapydanticPluginLoadWarning, match="plugin failure"
+    ):
+        group.load_plugins(onfail="warn")
+
+    with pytest.raises(RuntimeError, match="plugin failure"):
+        group.load_plugins()
+
+    assert calls == 1
+
+
 def test_concurrent_load_plugins_waits_for_in_progress_plugin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
