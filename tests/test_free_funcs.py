@@ -125,10 +125,6 @@ def test_registered_models_tg() -> None:
     models = dynapydantic.registered_models(group)
     assert set(models.values()) == {A, B}
 
-    placeholder = object()
-    with mock.patch.object(group, "models", new=placeholder):
-        assert dynapydantic.registered_models(group) is placeholder
-
 
 def test_registered_models_stm() -> None:
     """Test union on a SubclassTrackingModel"""
@@ -144,10 +140,6 @@ def test_registered_models_stm() -> None:
 
     models = dynapydantic.registered_models(Base)
     assert set(models.values()) == {A, B}
-
-    placeholder = object()
-    with mock.patch.object(Base.__DYNAPYDANTIC__, "models", new=placeholder):
-        assert dynapydantic.registered_models(Base) is placeholder
 
 
 def test_registered_models_other() -> None:

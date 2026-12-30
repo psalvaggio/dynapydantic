@@ -57,6 +57,52 @@ def test_simple_disrciminated_tracking_group(kwargs: dict[str, ty.Any]) -> None:
     assert annotated_args[1].discriminator == "name"
 
 
+def test_models_is_read_only_live_view() -> None:
+    """Public registry views reject edits and reflect supported registration."""
+    group = TrackingGroup(name="Test", union_mode="smart")
+
+    class A(pydantic.BaseModel):
+        a: int
+
+    class B(pydantic.BaseModel):
+        b: int
+
+    view = group.models
+    public_view = dynapydantic.registered_models(group)
+    assert view == {}
+    assert list(view) == []
+
+    with pytest.raises(TypeError):
+        view["manual"] = A  # type: ignore[unsupported-operation, ty:invalid-assignment]
+    with pytest.raises(TypeError):
+        del public_view["manual"]  # type: ignore[unsupported-operation, ty:not-subscriptable]
+
+    group.register_model(A)
+    group.register_model(B)
+    assert view == {str(id(A)): A, str(id(B)): B}
+    assert list(view.values()) == [A, B]
+    assert dict(public_view) == dict(view)
+
+
+def test_duplicate_registration_does_not_change_generation() -> None:
+    """An identical registration is a no-op; a conflicting key still fails."""
+    group = TrackingGroup(name="Test", discriminator_field="name")
+
+    class A(pydantic.BaseModel):
+        name: ty.Literal["same"] = "same"
+
+    class B(pydantic.BaseModel):
+        name: ty.Literal["same"] = "same"
+
+    group.register_model(A)
+    generation = group.generation
+    group.register_model(A)
+    assert group.generation == generation
+    with pytest.raises(dynapydantic.DuplicateDiscriminatorValueError):
+        group.register_model(B)
+    assert group.generation == generation
+
+
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
@@ -70,6 +116,16 @@ def test_simple_disrciminated_tracking_group(kwargs: dict[str, ty.Any]) -> None:
             },
             "Received both union_mode and discriminator_field; pass one or the other.",
             id="contradicting-args-field",
+        ),
+        pytest.param(
+            {"union_mode": "smart", "models": {}},
+            "(?s)models.*extra_forbidden",
+            id="extra-field",
+        ),
+        pytest.param(
+            {"union_mode": "smart", "plugin_entrypoint": "x"},
+            r"(?s)plugin_entrypoint.*extra_forbidden",
+            id="misspelled-field",
         ),
     ],
 )

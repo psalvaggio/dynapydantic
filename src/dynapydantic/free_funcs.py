@@ -6,6 +6,7 @@ https://github.com/pydantic/pydantic/issues/10032
 """
 
 import typing as ty
+from collections.abc import Mapping
 
 import pydantic
 
@@ -98,16 +99,18 @@ def load_plugins(
 
 
 @ty.overload
-def registered_models(entity: TrackingGroup) -> dict[str, type[pydantic.BaseModel]]: ...
+def registered_models(
+    entity: TrackingGroup,
+) -> Mapping[str, type[pydantic.BaseModel]]: ...
 
 
 @ty.overload
-def registered_models(entity: type[ModelT]) -> dict[str, type[ModelT]]: ...
+def registered_models(entity: type[ModelT]) -> Mapping[str, type[ModelT]]: ...
 
 
 def registered_models(
     entity: TrackingGroup | type[ModelT],
-) -> dict[str, type[pydantic.BaseModel]] | dict[str, type[ModelT]]:
+) -> Mapping[str, type[pydantic.BaseModel]] | Mapping[str, type[ModelT]]:
     """Get the mapping of identifier -> model for all models tracked by the entity
 
     Parameters
@@ -117,11 +120,12 @@ def registered_models(
 
     Returns
     -------
-    dict[str, pydantic.BaseModel]
+    Mapping[str, pydantic.BaseModel]
         A mapping of identifier to the registered model. This identifier will be
         the discriminator value for entities that produce discriminated unions.
         If the entity produces a non-discriminated union, the identifier will
-        just be some unique string.
+        just be some unique string. The returned mapping is a read-only live
+        view.
     """
     if isinstance(entity, TrackingGroup):
         return entity.models
