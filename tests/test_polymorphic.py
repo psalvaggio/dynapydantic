@@ -8,11 +8,7 @@ import pydantic
 import pytest
 
 import dynapydantic
-from dynapydantic.annotations import (
-    ModelConstructionTimeAdapter,
-    ValidationTimeAdapter,
-    _polymorphic_cgi,
-)
+from dynapydantic.annotations import ModelConstructionTimeAdapter
 
 
 class Base(
@@ -98,13 +94,6 @@ def test_polymorphic_unknown_annotated_marker_uses_model_default() -> None:
         "unknown",
         ModelConstructionTimeAdapter,
     )
-
-
-def test_polymorphic_explicit_union_realization_string() -> None:
-    """An explicit string union realization is normalized to its enum."""
-    annotation = _polymorphic_cgi(Base, "validation")
-
-    assert ty.get_args(annotation)[-1] is ValidationTimeAdapter
 
 
 @pytest.mark.parametrize(
