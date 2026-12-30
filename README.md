@@ -179,6 +179,19 @@ The callable is invoked when `load_plugins()` runs. Entry points are provided
 by the plugin distributions, so installing a new plugin adds its models to
 the runtime union without changing the base package.
 
+By default, exceptions raised during plugin entry point evaluation propagate.
+If you want to tolerate exceptions in plugins, you can pass `onfail="warn"` to
+emit a `DynapydanticPluginLoadWarning` and continue loading later entry points.
+This is a best effort feature: registrations and other side effects from a
+failed plugin are not rolled back. Models registered before a plugin fails
+remain in the tracking group and can still be selected during validation. Each
+entry point is attempted at most once per tracking group, including entry
+points that fail; later calls to `load_plugins()` skip those entry points.
+
+A duplicate discriminator value (`DuplicateDiscriminatorValueError`) always
+raises, even with `onfail="warn"`, so two plugins cannot silently compete for
+the same value.
+
 For reliable plugin discovery, use a discriminator-based union. Discriminator
 values must be unique within a tracking group, and concrete subclasses should
 normally declare the discriminator field with a `typing.Literal` value. The

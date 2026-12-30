@@ -10,7 +10,7 @@ import typing as ty
 import pydantic
 
 from .subclass_tracking_model import SubclassTrackingModel
-from .tracking_group import TrackingGroup
+from .tracking_group import OnFail, TrackingGroup
 
 ModelT = ty.TypeVar("ModelT", bound=SubclassTrackingModel)
 
@@ -59,18 +59,36 @@ def union(
     raise TypeError(msg)
 
 
-def load_plugins(entity: TrackingGroup | type[SubclassTrackingModel]) -> None:
+def load_plugins(
+    entity: TrackingGroup | type[SubclassTrackingModel],
+    *,
+    onfail: OnFail = "raise",
+) -> None:
     """Load plugins to discover/register additional models
 
     Parameters
     ----------
     entity
         The entity for which to load plugins
+    onfail
+        `"raise"` (the default) propagates any exceptions that occur during
+        plugin loading. `"warn"` emits a `DynapydanticPluginLoadWarning`
+        and continues after plugin errors, except duplicate discriminator
+        values, which always raise. Failed plugin side effects are not rolled
+        back. Each entry point is attempted at most once per tracking group,
+        even if it fails.
+
+    Raises
+    ------
+    ConfigurationError
+        If `onfail` is not `"raise"` or `"warn"`.
+    DuplicateDiscriminatorValueError
+        If a plugin registers a duplicate discriminator value.
     """
     if isinstance(entity, TrackingGroup):
-        entity.load_plugins()
+        entity.load_plugins(onfail=onfail)
     elif isinstance(entity, type) and issubclass(entity, SubclassTrackingModel):
-        entity.__DYNAPYDANTIC__.load_plugins()
+        entity.__DYNAPYDANTIC__.load_plugins(onfail=onfail)
     else:
         msg = (
             "dynapydantic.load_plugins() works on TrackingGroup or "

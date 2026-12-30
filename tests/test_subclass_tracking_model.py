@@ -322,8 +322,11 @@ def test_eager_union() -> None:
     class B(Base):
         b: int
 
+    # There's no solution for Union that works for all of ty/pyrefly and
+    # TrackingGroup/SubclassTrackingModel. I chose this one that results in good
+    # behavior on pyrefly.
     class Outer(pydantic.BaseModel):
-        val: dynapydantic.Union[Base]
+        val: dynapydantic.Union[Base]  # type: ignore[ty:invalid-type-form]
 
     m = Outer(val=A(a=1))
     assert m.val == A(a=1)
