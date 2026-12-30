@@ -1,6 +1,6 @@
 [project]
 name = "dynapydantic"
-version = "0.8.0"
+version = "0.9.0"
 description = "Runtime tracking and polymorphic validation for pydantic models"
 readme = "README.md"
 authors = [
@@ -29,7 +29,7 @@ dev = [
     "pytest-cov>=6.2.1",
     "pytest-codspeed>=4.2.0",
     "pytest-xdist>=3.8.0",
-    "ruff==0.17.1",
+    "ruff==0.17.8",
     "snakeviz>=2.2.2",
     "ty==1.5.0",
 ]

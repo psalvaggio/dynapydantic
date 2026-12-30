@@ -2,7 +2,6 @@
 
 import enum
 import typing as ty
-import warnings  # type: ignore[unused-import]
 
 from pydantic import GetCoreSchemaHandler, PydanticSchemaGenerationError
 from pydantic_core import core_schema
@@ -84,10 +83,10 @@ else:
 
         This annotation is only valid for SubclassTrackingModel's.
 
-        Similar to SerializeAsAny, a field annotated with this shall serialize as
-        according to its actual type, not the field annotation type. In addition,
-        parsing will function as if the field annotation type were the union of
-        all tracked subclasses.
+        Similar to SerializeAsAny, a field annotated with this shall serialize
+        as according to its actual type, not the field annotation type. In
+        addition, parsing will function as if the field annotation type were
+        the union of all tracked subclasses.
         """
 
         def __class_getitem__(
@@ -96,21 +95,12 @@ else:
         ) -> ty.Annotated[type[ModelT], ...]:
             """Get the annotation for the pydantic field"""
             if isinstance(item, tuple):
-                if len(item) > 2:  # noqa: PLR2004
+                if len(item) != 1:
                     msg = (
-                        "dynapydantic.Polymorphic takes 1 or 2 arguments "
+                        "dynapydantic.Polymorphic takes exactly 1 argument "
                         f"({len(item)} given)"
                     )
                     raise TypeError(msg)
-                if len(item) > 1:
-                    msg = (
-                        "The multi-parameter form of Polymorphic is deprecated and "
-                        "will be removed in 0.9.0 or 1.0.0, whichever comes first. "
-                        "Instead use dynapydantic.ModelConstructionTimeUnion or "
-                        "dynapydantic.ValidationTimeUnion."
-                    )
-                    warnings.warn(msg, FutureWarning, stacklevel=2)
-
                 return _polymorphic_cgi(*item)
             return _polymorphic_cgi(item)
 

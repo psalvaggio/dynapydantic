@@ -314,30 +314,12 @@ def test_polymorphic_union_realization_overrides_class_default() -> None:
     assert Outer(other={"b": 2}).other == DynamicB(b=2)
 
 
-def test_polymorphic_deprecated_union_realization_override() -> None:
-    """The deprecated multi-parameter form still works and warns."""
-
-    class Base(
-        dynapydantic.SubclassTrackingModel,
-        union_mode="smart",
-        union_realization=dynapydantic.UnionRealization.VALIDATION,
-    ):
-        pass
-
-    class A(Base):
-        a: int
-
-    with pytest.warns(FutureWarning, match="multi-parameter form"):
-
-        class B(Base):
-            b: int
-            other: dynapydantic.Polymorphic[  # type: ignore[bad-specialization]
-                Base,
-                dynapydantic.UnionRealization.MODEL_CONSTRUCTION,  # type: ignore[not-a-type, ty:invalid-type-arguments, ty:invalid-type-form]
-            ]
-
-    schema = B.model_json_schema()
-    assert schema["properties"]["other"] == {"$ref": "#/$defs/A"}
+def test_polymorphic_rejects_multiple_parameters() -> None:
+    """The expired multi-parameter form is rejected."""
+    with pytest.raises(TypeError, match=r"takes exactly 1 argument \(2 given\)"):
+        dynapydantic.Polymorphic.__class_getitem__(
+            ty.cast("ty.Any", (Base, dynapydantic.UnionRealization.MODEL_CONSTRUCTION)),
+        )
 
 
 def test_incorrect_num_args() -> None:
@@ -349,8 +331,9 @@ def test_incorrect_num_args() -> None:
     class A(Base):
         a: int
 
-    with (
-        pytest.raises(TypeError, match="Polymorphic takes 1 or 2 arguments"),
+    with pytest.raises(
+        TypeError,
+        match=r"Polymorphic takes exactly 1 argument \(3 given\)",
     ):
         dynapydantic.Polymorphic.__class_getitem__(
             ty.cast("ty.Any", (Base, "validation", "foo")),
