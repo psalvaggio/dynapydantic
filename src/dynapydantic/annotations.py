@@ -107,7 +107,6 @@ else:
 
 def _polymorphic_cgi(
     cls: type[ModelT] | ty.Annotated[type[ModelT], ...],
-    union_realization: UnionRealization | str | None = None,
 ) -> ty.Annotated[type[ModelT], ...]:
     is_annotated = ty.get_origin(cls) is ty.Annotated
     annotated_metadata: tuple[object, ...] = ()
@@ -121,9 +120,7 @@ def _polymorphic_cgi(
         raise PydanticSchemaGenerationError(msg)
 
     cfg = cls.__DYNAPYDANTIC_STM_CONFIG__
-    if union_realization is not None:
-        union_realization = UnionRealization(union_realization)
-    elif is_annotated:
+    if is_annotated:
         mc = any(a is _MODEL_CONSTRUCTION_TIME_UNION for a in annotated_metadata)
         val = any(a is _VALIDATION_TIME_UNION for a in annotated_metadata)
         if mc and val:
