@@ -138,10 +138,11 @@ class _FakeEntryPoint:
         loader: Callable[[], ty.Any],
         *,
         module: str | None = None,
+        value: str | None = None,
     ) -> None:
         self.name = name
         self.module = module or f"demo_{name}"
-        self.value = f"{self.module}:{name}"
+        self.value = value or f"{self.module}:{name}"
         self._loader = loader
 
     def load(self) -> ty.Any:  # noqa: ANN401
@@ -278,11 +279,16 @@ def test_load_plugins_onfail_warn_continues(
 ) -> None:
     """Failing or malformed plugins warn and later plugins still run"""
     plugins = _standard_plugins(tracking_base)
+
+    def malformed() -> ty.NoReturn:
+        msg = "Invalid object reference"
+        raise ValueError(msg)
+
     eps: list[_FakeEntryPoint | importlib.metadata.EntryPoint] = [
         _FakeEntryPoint("good", plugins["good"]),
         _FakeEntryPoint("crash", plugins["crash"]),
         _FakeEntryPoint("bad_registration", plugins["bad_registration"]),
-        importlib.metadata.EntryPoint("malformed", "not valid!", "test.plugins"),
+        _FakeEntryPoint("malformed", malformed, value="not valid!"),
         _FakeEntryPoint("after", plugins["after"]),
     ]
     _set_entry_points(monkeypatch, eps)
