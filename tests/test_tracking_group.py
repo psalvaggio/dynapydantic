@@ -117,6 +117,16 @@ def test_duplicate_registration_does_not_change_generation() -> None:
             "Received both union_mode and discriminator_field; pass one or the other.",
             id="contradicting-args-field",
         ),
+        pytest.param(
+            {"union_mode": "smart", "models": {}},
+            "(?s)models.*extra_forbidden",
+            id="extra-field",
+        ),
+        pytest.param(
+            {"union_mode": "smart", "plugin_entrypoint": "x"},
+            r"(?s)plugin_entrypoint.*extra_forbidden",
+            id="misspelled-field",
+        ),
     ],
 )
 def test_bad_construction(kwargs: dict[str, ty.Any], match: str) -> None:

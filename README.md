@@ -425,7 +425,7 @@ recursive models and plugin-based registration.
 | `Polymorphic[T]` | Runtime-generated polymorphic annotation |
 | `Union[T]` | Eagerly realized runtime union |
 | `load_plugins(T)` | Loads entry-point plugins for a tracking group |
-| `registered_models(T)` | Inspects (read-only) registered subclasses |
+| `registered_models(T)` | Returns a read-only view of registered subclasses |
 
 See the [API reference](https://psalvaggio.github.io/dynapydantic/latest/reference/)
 for signatures, configuration options, and exception types.

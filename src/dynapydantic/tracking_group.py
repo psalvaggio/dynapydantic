@@ -73,6 +73,8 @@ def _inject_discriminator_field(
 class TrackingGroup(pydantic.BaseModel):
     """Tracker for pydantic models"""
 
+    model_config = pydantic.ConfigDict(extra="forbid")
+
     name: str = pydantic.Field(
         description=(
             "Name of the tracking group. This is for human display, so it "
